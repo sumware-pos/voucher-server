@@ -786,6 +786,11 @@
           },
           "voucher_state": {
             "type": "string"
+          },
+          "masked_code": {
+            "type": "string",
+            "description": "Canonical voucher code with all but the last 4 characters\nreplaced by `X` — suitable to print on a receipt next to\n`txn_id`. Lets a customer or auditor identify the transaction\nwithout exposing the redemption secret.\n",
+            "example": "XXXXXXXXXXXXD2F3"
           }
         }
       },
@@ -861,6 +866,11 @@
           },
           "voucher_state": {
             "type": "string"
+          },
+          "masked_code": {
+            "type": "string",
+            "description": "Canonical voucher code with all but the last 4 characters\nreplaced by `X` — print this next to `txn_id` on the receipt\nso the customer can identify the transaction without the\nsecret being exposed.\n",
+            "example": "XXXXXXXXXXXXD2F3"
           }
         }
       },
@@ -899,6 +909,11 @@
           },
           "voucher_state": {
             "type": "string"
+          },
+          "masked_code": {
+            "type": "string",
+            "description": "As on RedeemValueResponse — last 4 characters of the canonical code, rest X-ed.",
+            "example": "XXXXXXXXXXXXD2F3"
           }
         }
       },

@@ -79,9 +79,28 @@ curl -sX POST $BASE/v1/redemption/redeem \
   "kind":          "payment",
   "redeemed":      { "amount": 3000, "currency": "EUR" },
   "balance_after": { "amount": 2000, "currency": "EUR" },
-  "voucher_state": "partially_redeemed"
+  "voucher_state": "partially_redeemed",
+  "masked_code":   "XXXXXXXXXXXXD2F3"
 }
 ```
+
+### Printing on the receipt
+
+`masked_code` is the canonical voucher code with all but the last four
+characters X-ed — exactly what to print on the receipt next to `txn_id`.
+A customer or auditor can match the receipt against the transaction
+without ever exposing the redemption secret.
+
+```text
+TX:      txn_7f31
+Voucher: XXXX-XXXX-XXXX-D2F3      ← masked_code, grouped by 4 for display
+Amount:  €30,00
+```
+
+The POS may insert its own grouping (the underlying `masked_code` is
+ungrouped — the leading characters are `X`, the last four are the
+voucher's tail). On a refund of this redemption you reference
+`txn_id`, not the voucher code.
 
 `voucher_state` after a value redeem:
 

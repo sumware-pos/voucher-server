@@ -69,9 +69,16 @@ curl -sX POST $BASE/v1/redemption/load \
   "kind":          "payment",
   "loaded":        { "amount": 5000, "currency": "EUR" },
   "balance_after": { "amount": 5000, "currency": "EUR" },
-  "voucher_state": "sold"
+  "voucher_state": "sold",
+  "masked_code":   "XXXXXXXXXXXXD2F3"
 }
 ```
+
+`masked_code` is the canonical voucher code with all but the last 4
+chars X-ed — print it next to `txn_id` on the sale receipt so the
+customer can identify the transaction without the secret being exposed.
+See the [Redeem](/redemption/redeem#printing-on-the-receipt) page for
+the receipt-formatting note.
 
 `voucher_state` after the call:
 

@@ -492,6 +492,14 @@ components:
         loaded: { $ref: "#/components/schemas/Money" }
         balance_after: { $ref: "#/components/schemas/Money" }
         voucher_state: { type: string }
+        masked_code:
+          type: string
+          description: |
+            Canonical voucher code with all but the last 4 characters
+            replaced by `X` — suitable to print on a receipt next to
+            `txn_id`. Lets a customer or auditor identify the transaction
+            without exposing the redemption secret.
+          example: XXXXXXXXXXXXD2F3
 
     RedeemRequest:
       type: object
@@ -525,6 +533,14 @@ components:
         redeemed: { $ref: "#/components/schemas/Money" }
         balance_after: { $ref: "#/components/schemas/Money" }
         voucher_state: { type: string }
+        masked_code:
+          type: string
+          description: |
+            Canonical voucher code with all but the last 4 characters
+            replaced by `X` — print this next to `txn_id` on the receipt
+            so the customer can identify the transaction without the
+            secret being exposed.
+          example: XXXXXXXXXXXXD2F3
 
     RedeemPromoResponse:
       type: object
@@ -539,6 +555,10 @@ components:
           properties:
             promo_id: { type: string }
         voucher_state: { type: string }
+        masked_code:
+          type: string
+          description: As on RedeemValueResponse — last 4 characters of the canonical code, rest X-ed.
+          example: XXXXXXXXXXXXD2F3
 
     RefundRequest:
       type: object

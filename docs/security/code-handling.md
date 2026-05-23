@@ -35,7 +35,10 @@ A leaked POS-channel code is a leaked balance.
   reach Sentry, Datadog, NewRelic — every popular APM exfiltrates
   request payloads by default.
 - **Display it on a screen** longer than the few seconds needed to
-  scan / read it. Don't print the code on a receipt.
+  scan / read it. Don't print the **full** code on a receipt — use the
+  server-returned `masked_code` (last 4 chars only) for the receipt
+  reference. See the [Redeem](/redemption/redeem#printing-on-the-receipt)
+  page.
 
 ## Where the code legitimately appears
 
