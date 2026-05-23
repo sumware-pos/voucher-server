@@ -1,0 +1,265 @@
+{
+  "info": {
+    "name": "SUMWARE Voucher — Integration",
+    "_postman_id": "5b8e9f3e-9c2c-4d3a-8a1d-7a6b5c4d3e2f",
+    "description": "Public-plane voucher API. Two folders for the two redemption paths: Redemption (code-based) and Customer-bound (handle-based, Phase 5). A collection-level pre-request script exchanges the API key for a JWT when needed; a per-request pre-request script generates a fresh Idempotency-Key UUID for mutating calls.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Refresh the access token if missing or near expiry.",
+          "const now = Date.now();",
+          "const expires = parseInt(pm.environment.get('tokenExpiresAt') || '0', 10);",
+          "if (!pm.environment.get('accessToken') || expires < now + 60_000) {",
+          "  const apiKey = pm.environment.get('apiKey');",
+          "  const baseUrl = pm.environment.get('baseUrl');",
+          "  pm.sendRequest({",
+          "    url: baseUrl + '/v1/auth/token',",
+          "    method: 'POST',",
+          "    header: { 'Content-Type': 'application/json' },",
+          "    body: { mode: 'raw', raw: JSON.stringify({ api_key: apiKey }) }",
+          "  }, function (err, res) {",
+          "    if (err) { console.error('token exchange failed', err); return; }",
+          "    const data = res.json();",
+          "    pm.environment.set('accessToken', data.access_token);",
+          "    pm.environment.set('tokenExpiresAt', String(Date.now() + (data.expires_in - 30) * 1000));",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "voucherCode", "value": "A5F3BBFF967CD2F3" },
+    { "key": "originalTxnId", "value": "txn_7f31" }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Exchange API key for JWT",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/v1/auth/token", "host": ["{{baseUrl}}"], "path": ["v1", "auth", "token"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"api_key\": \"{{apiKey}}\"\n}"
+            },
+            "description": "Swap the long-lived API key for a 15-minute JWT. The collection's pre-request script does this automatically; you only need this request when debugging."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Redemption (code-based)",
+      "description": "Plain voucher code path. The cashier scanned a voucher; the POS holds the code.",
+      "item": [
+        {
+          "name": "Check",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/check", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "check"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\"\n}" }
+          }
+        },
+        {
+          "name": "Check — place 5-minute store lock",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/check", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "check"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"lock_minutes\": 5\n}" },
+            "description": "POS only. Locks the voucher to the calling store for 5 minutes; eCom and other stores are refused until the lock expires."
+          }
+        },
+        {
+          "name": "Load — initial sale (fixed-denomination)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', require('uuid').v4 ? require('uuid').v4() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/load", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "load"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"pos_id\": \"POS-03\"\n}" }
+          }
+        },
+        {
+          "name": "Load — flexible sale",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/load", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "load"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"amount\": { \"amount\": 3000, \"currency\": \"EUR\" },\n  \"pos_id\": \"POS-03\"\n}" }
+          }
+        },
+        {
+          "name": "Load — recharge",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/load", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "load"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"amount\": { \"amount\": 2000, \"currency\": \"EUR\" },\n  \"pos_id\": \"POS-03\"\n}" },
+            "description": "Same endpoint, but on an already-sold voucher whose recharge_policy permits it. The ledger entry's origin distinguishes initial_sale from recharge."
+          }
+        },
+        {
+          "name": "Redeem — partial value",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["// Save the returned txn_id so 'Refund' can use it without copy-paste.","try { const j = pm.response.json(); if (j.txn_id) pm.environment.set('originalTxnId', j.txn_id); } catch(_){}"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/redeem", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "redeem"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"amount\": { \"amount\": 2000, \"currency\": \"EUR\" },\n  \"pos_id\": \"POS-03\"\n}" }
+          }
+        },
+        {
+          "name": "Redeem — promo trigger",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/redeem", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "redeem"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"pos_id\": \"POS-03\"\n}" },
+            "description": "No amount on a promo voucher. The response carries kind=promo and the campaign id."
+          }
+        },
+        {
+          "name": "Redeem — eCom with PIN",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/redeem", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "redeem"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"pin\": \"48213\",\n  \"amount\": { \"amount\": 1500, \"currency\": \"EUR\" }\n}" }
+          }
+        },
+        {
+          "name": "Refund",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/refund", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "refund"] },
+            "body": { "mode": "raw", "raw": "{\n  \"original_txn_id\": \"{{originalTxnId}}\",\n  \"reason\": \"return\",\n  \"pos_id\": \"POS-03\"\n}" },
+            "description": "Omit `amount` to refund the redemption's whole unrefunded remainder. The {{originalTxnId}} variable is populated automatically by the Redeem requests' test script."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer-bound (handle-based)",
+      "description": "Phase 5. The cashier scanned a loyalty card; the server returned ephemeral handles. The requests below are scaffolds; concrete endpoints land when Phase 5 ships.",
+      "item": [
+        {
+          "name": "List bound vouchers (by card)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/customer-vouchers", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "customer-vouchers"] },
+            "body": { "mode": "raw", "raw": "{\n  \"card_number\": \"LC-92F1-44A3\",\n  \"store_id\": \"ST-001\",\n  \"pos_id\": \"POS-03\"\n}" }
+          }
+        },
+        {
+          "name": "Check by handle",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/check", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "check"] },
+            "body": { "mode": "raw", "raw": "{\n  \"voucher_handle\": \"{{voucherHandle}}\"\n}" }
+          }
+        },
+        {
+          "name": "Redeem by handle",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/redeem", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "redeem"] },
+            "body": { "mode": "raw", "raw": "{\n  \"voucher_handle\": \"{{voucherHandle}}\",\n  \"amount\": { \"amount\": 1000, \"currency\": \"EUR\" },\n  \"pos_id\": \"POS-03\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Errors",
+      "description": "Canned bad requests that demonstrate the documented fault codes. Run them through to see the error envelope shape.",
+      "item": [
+        {
+          "name": "404 voucher_not_found",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/check", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "check"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"ZZZZZZZZZZZZZZZZ\"\n}" }
+          }
+        },
+        {
+          "name": "400 invalid_request — missing Idempotency-Key",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/redeem", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "redeem"] },
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{voucherCode}}\",\n  \"amount\": { \"amount\": 100, \"currency\": \"EUR\" }\n}" }
+          }
+        }
+      ]
+    }
+  ]
+}
