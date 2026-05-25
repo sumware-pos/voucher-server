@@ -1,5 +1,14 @@
 # `POST /v1/redemption/load`
 
+<Badge type="tip" text="POS · trusted" />
+<Badge type="danger" text="eCom · not allowed" />
+&nbsp; · &nbsp; *Scope:* `load` &nbsp; · &nbsp; *Plane:* `redemption`
+
+::: warning POS-only
+eCom clients are not granted the `load` scope. Use a POS-class client
+provisioned separately for any first-sale or recharge flow.
+:::
+
 Sell a fresh voucher or recharge an existing one. Both go through the
 same endpoint — the server decides which it is from the voucher's
 current state and policy.
@@ -51,12 +60,24 @@ curl -sX POST $BASE/v1/redemption/load \
       }'
 ```
 
+```bash [curl — handle (customer-bound)]
+curl -sX POST $BASE/v1/redemption/load \
+  -H "Authorization: Bearer $JWT" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "voucher_handle": "vh_91c8d4e6f2a3b5c8d1e4f7a2b6c9d3e5",
+        "pos_id":         "POS-03"
+      }'
+```
+
 :::
 
 | Field | Required | Notes |
 |---|---|---|
 | Header `Idempotency-Key` | **yes** | A fresh UUID per intent. A retry of the same key returns the original result. |
-| `code` | yes | The voucher's code. |
+| `code` | one of `code` / `voucher_handle` | The voucher's code. |
+| `voucher_handle` | one of `code` / `voucher_handle` | Ephemeral handle from the customer-voucher lookup. `masked_code` is then empty on the response. |
 | `amount` | conditional | Omit on a fixed-denomination **initial sale** (the denomination is used). Required on a flexible-value sale and on every recharge. If supplied on a fixed sale, must equal the denomination exactly. |
 | `pos_id` | optional, recommended | Which terminal made the call. Audited. |
 
@@ -91,9 +112,10 @@ the receipt-formatting note.
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `invalid_request` | Missing `Idempotency-Key`; missing `code`; mismatched amount on a fixed-denomination sale; non-positive amount. |
+| 400 | `invalid_request` | Missing `Idempotency-Key`; neither `code` nor `voucher_handle`; both supplied; mismatched amount on a fixed-denomination sale; non-positive amount. |
 | 401 | `unauthenticated` | JWT missing, invalid, or expired. |
 | 404 | `voucher_not_found` | No voucher matches the code. |
+| 404 | `voucher_handle_invalid` | Handle path: unknown, expired, or wrong-store. |
 | 409 | `voucher_invalid` | The issuance signature does not verify. |
 | 409 | `voucher_revoked` / `voucher_blocked` / `voucher_expired` | The voucher cannot be sold or recharged. |
 | 409 | `recharge_not_allowed` | The voucher's `recharge_policy` does not permit this top-up (e.g. `when_empty` while balance > 0). |

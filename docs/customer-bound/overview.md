@@ -1,11 +1,5 @@
 # Customer-bound flow — overview
 
-::: info Phase 5
-The customer-bound flow ships in **Phase 5**. This section is the
-contract preview and the integration shape; concrete endpoints and
-samples land when Phase 5 is built.
-:::
-
 A customer-bound voucher is a voucher that belongs to a **loyalty
 account** — typical examples are loyalty rewards, birthday vouchers,
 employee-discount funds, and refund-as-store-credit settlements.
@@ -15,7 +9,8 @@ The flow differs from the plain-code path in two ways:
 1. The identifier the POS holds is a **scanned loyalty card**, not a
    voucher.
 2. The voucher service returns **ephemeral handles** for the customer's
-   bound vouchers; the POS redeems by handle.
+   bound vouchers; the POS redeems by handle without ever materialising
+   the underlying voucher code.
 
 ## The flow
 

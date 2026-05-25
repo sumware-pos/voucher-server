@@ -1,5 +1,9 @@
 # `POST /v1/redemption/check`
 
+<Badge type="tip"     text="POS · trusted" />
+<Badge type="warning" text="eCom · untrusted (PIN required)" />
+&nbsp; · &nbsp; *Scope:* `check` &nbsp; · &nbsp; *Plane:* `redemption`
+
 Inspect a voucher's state and balance. **POS-only** parameter
 `lock_minutes` additionally places a store-scoped check-lock on the
 voucher.
@@ -35,6 +39,13 @@ curl -sX POST $BASE/v1/redemption/check \
   -H "Authorization: Bearer $JWT" \
   -H 'Content-Type: application/json' \
   -d '{ "code": "A5F3BBFF967CD2F3", "pin": "48213" }'
+```
+
+```bash [curl — handle (customer-bound)]
+curl -sX POST $BASE/v1/redemption/check \
+  -H "Authorization: Bearer $JWT" \
+  -H 'Content-Type: application/json' \
+  -d '{ "voucher_handle": "vh_91c8d4e6f2a3b5c8d1e4f7a2b6c9d3e5" }'
 ```
 
 :::
@@ -91,6 +102,7 @@ When a lock was placed:
 | 403 | `pin_invalid` | Wrong PIN; counts toward the 5-attempt lockout. |
 | 403 | `pin_locked` | The voucher's PIN is locked for 15 minutes. |
 | 404 | `voucher_not_found` | No voucher matches the code. Minimal body — the endpoint will not enumerate live codes. |
+| 404 | `voucher_handle_invalid` | Handle path: unknown, expired, or wrong-store. Same minimal body. |
 | 409 | `voucher_locked` | Lock requested by another store. |
 | 409 | `voucher_invalid` | The voucher's issuance signature does not verify. |
 | 429 | `rate_limited` | Per-voucher 5/min or per-client 600/min. `Retry-After` header. |

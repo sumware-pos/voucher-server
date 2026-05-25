@@ -1,5 +1,9 @@
 # `POST /v1/redemption/refund`
 
+<Badge type="tip"     text="POS · trusted" />
+<Badge type="warning" text="eCom · untrusted" />
+&nbsp; · &nbsp; *Scope:* `refund` &nbsp; · &nbsp; *Plane:* `redemption`
+
 Reverse a redemption — re-credit the refunded amount onto the **same**
 voucher the value was redeemed from. Several refunds may reverse one
 redemption; the total cannot exceed the redemption's unrefunded

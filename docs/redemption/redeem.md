@@ -1,5 +1,9 @@
 # `POST /v1/redemption/redeem`
 
+<Badge type="tip"     text="POS · trusted" />
+<Badge type="warning" text="eCom · untrusted (PIN required)" />
+&nbsp; · &nbsp; *Scope:* `redeem` &nbsp; · &nbsp; *Plane:* `redemption`
+
 Redeem value from a value voucher, or trigger a promo voucher. The
 response shape carries `kind` so the POS knows whether to book the
 amount as a tender line, apply it as a discount, or use the promo
@@ -47,7 +51,7 @@ curl -sX POST $BASE/v1/redemption/redeem \
   -d '{ "code": "A5F3BBFF967CD2F3", "pos_id": "POS-03" }'
 ```
 
-```bash [curl — handle (Phase 5)]
+```bash [curl — handle (customer-bound)]
 curl -sX POST $BASE/v1/redemption/redeem \
   -H "Authorization: Bearer $JWT" \
   -H "Idempotency-Key: $(uuidgen)" \
@@ -65,7 +69,7 @@ curl -sX POST $BASE/v1/redemption/redeem \
 |---|---|---|
 | Header `Idempotency-Key` | **yes** | Fresh UUID. A retry returns the original `txn_id`. |
 | `code` | one of `code` / `voucher_handle` | Plain voucher code. |
-| `voucher_handle` | one of `code` / `voucher_handle` | Ephemeral handle from the customer-voucher lookup *(Phase 5)*. |
+| `voucher_handle` | one of `code` / `voucher_handle` | Ephemeral handle from the customer-voucher lookup. `masked_code` is then empty on the response. |
 | `pin` | when JWT channel = `ecom` | 4–8 digits. |
 | `amount` | required for value vouchers, omitted for promo | Minor units + currency. |
 | `pos_id` | optional, recommended | Audited. |
@@ -141,7 +145,8 @@ The POS reads `kind`:
 | 401 | `unauthenticated` | JWT missing, invalid, or expired. |
 | 402 | `insufficient_balance` | Balance < requested amount. The body carries `balance` in `message`. |
 | 403 | `pin_required` / `pin_invalid` / `pin_locked` | eCom PIN path; see [PIN handling](/security/pin-handling). |
-| 404 | `voucher_not_found` | No voucher matches the code/handle. |
+| 404 | `voucher_not_found` | No voucher matches the code. |
+| 404 | `voucher_handle_invalid` | Handle path: unknown, expired, or wrong-store. |
 | 409 | `voucher_locked` | Locked to another store by a recent `check?lock_minutes=…`. |
 | 409 | `voucher_revoked` / `voucher_expired` / `voucher_blocked` | Terminal voucher state. |
 | 409 | `channel_not_allowed` | The voucher's `redeem_channels` does not include the JWT's channel. |

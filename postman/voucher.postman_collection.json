@@ -2,7 +2,7 @@
   "info": {
     "name": "SUMWARE Voucher — Integration",
     "_postman_id": "5b8e9f3e-9c2c-4d3a-8a1d-7a6b5c4d3e2f",
-    "description": "Public-plane voucher API. Two folders for the two redemption paths: Redemption (code-based) and Customer-bound (handle-based, Phase 5). A collection-level pre-request script exchanges the API key for a JWT when needed; a per-request pre-request script generates a fresh Idempotency-Key UUID for mutating calls.",
+    "description": "Public-plane voucher API. Two folders for the two redemption paths: Redemption (code-based) and Customer-bound (handle-based). Plus a Refund-as-credit folder for the alternative refund settlement. A collection-level pre-request script exchanges the API key for a JWT when needed; a per-request pre-request script generates a fresh Idempotency-Key UUID for mutating calls.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -39,7 +39,9 @@
   ],
   "variable": [
     { "key": "voucherCode", "value": "A5F3BBFF967CD2F3" },
-    { "key": "originalTxnId", "value": "txn_7f31" }
+    { "key": "voucherHandle", "value": "vh_91c8d4e6f2a3b5c8d1e4f7a2b6c9d3e5" },
+    { "key": "originalTxnId", "value": "txn_7f31" },
+    { "key": "customerAccountId", "value": "9b2c1d4e5f607182a3b4c5d6e7f80910" }
   ],
   "item": [
     {
@@ -200,7 +202,7 @@
     },
     {
       "name": "Customer-bound (handle-based)",
-      "description": "Phase 5. The cashier scanned a loyalty card; the server returned ephemeral handles. The requests below are scaffolds; concrete endpoints land when Phase 5 ships.",
+      "description": "After the cashier scans a loyalty card, the lookup returns one ephemeral handle per bound voucher. The handle replaces `code` on subsequent check / load / redeem calls and is store-bound + ~20-minute TTL.",
       "item": [
         {
           "name": "List bound vouchers (by card)",
@@ -208,8 +210,19 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": { "raw": "{{baseUrl}}/v1/redemption/customer-vouchers", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "customer-vouchers"] },
-            "body": { "mode": "raw", "raw": "{\n  \"card_number\": \"LC-92F1-44A3\",\n  \"store_id\": \"ST-001\",\n  \"pos_id\": \"POS-03\"\n}" }
-          }
+            "body": { "mode": "raw", "raw": "{\n  \"card_number\": \"LC-92F1-44A3\",\n  \"pos_id\": \"POS-03\"\n}" }
+          },
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Capture the first voucher's handle into a collection variable so",
+              "// subsequent check / load / redeem requests can use it.",
+              "if (pm.response.code === 200) {",
+              "  const body = pm.response.json();",
+              "  const handle = body.vouchers && body.vouchers[0] && body.vouchers[0].handle;",
+              "  if (handle) { pm.environment.set('voucherHandle', handle); }",
+              "}"
+            ] } }
+          ]
         },
         {
           "name": "Check by handle",
@@ -218,6 +231,21 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": { "raw": "{{baseUrl}}/v1/redemption/check", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "check"] },
             "body": { "mode": "raw", "raw": "{\n  \"voucher_handle\": \"{{voucherHandle}}\"\n}" }
+          }
+        },
+        {
+          "name": "Load (initial sale) by handle",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/load", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "load"] },
+            "body": { "mode": "raw", "raw": "{\n  \"voucher_handle\": \"{{voucherHandle}}\",\n  \"pos_id\": \"POS-03\"\n}" }
           }
         },
         {
@@ -233,6 +261,27 @@
             ],
             "url": { "raw": "{{baseUrl}}/v1/redemption/redeem", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "redeem"] },
             "body": { "mode": "raw", "raw": "{\n  \"voucher_handle\": \"{{voucherHandle}}\",\n  \"amount\": { \"amount\": 1000, \"currency\": \"EUR\" },\n  \"pos_id\": \"POS-03\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refund as customer credit",
+      "description": "Alternative refund settlement: the refund lands on a fresh bound voucher attached to the identified customer, rather than crediting the original voucher. Customer is identified by `customer_account_id` (returned by the loyalty-card lookup).",
+      "item": [
+        {
+          "name": "Refund to credit",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('idempotencyKey', crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c/4).toString(16)));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/v1/redemption/refund-to-credit", "host": ["{{baseUrl}}"], "path": ["v1", "redemption", "refund-to-credit"] },
+            "body": { "mode": "raw", "raw": "{\n  \"original_txn_id\": \"{{originalTxnId}}\",\n  \"customer_account_id\": \"{{customerAccountId}}\",\n  \"amount\": { \"amount\": 1500, \"currency\": \"EUR\" },\n  \"pos_id\": \"POS-03\",\n  \"reason\": \"exchange\"\n}" }
           }
         }
       ]

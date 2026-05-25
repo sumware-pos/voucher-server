@@ -1,15 +1,13 @@
 # Accounts & cards
 
-::: info Phase 5 scaffold
-Contract preview; concrete shape lands when Phase 5 is built.
-:::
-
 ## Two entities
 
 - **Customer account** — the customer in the voucher service. Stable
-  account number, an `external_crm_id` linking back to the CRM,
-  display name, active/inactive status. Bound vouchers attach to the
-  account, not to a single card.
+  account id (16-byte hex), an `external_crm_id` linking back to the
+  CRM, country, active/inactive/forgotten status, and an account type
+  (`private` / `employee` / `corporate`). **No name, email, or
+  address is stored** — what we never store cannot leak. Bound
+  vouchers attach to the account, not to a single card.
 - **Customer card** — a card the cashdesk or eCom can scan. There are
   two kinds:
 
@@ -48,11 +46,19 @@ voucher.
 ## What you see at integration time
 
 The lookup response (next page) does **not** expose the customer's
-internal account id, card kinds, or alias notes. You get:
+card kinds, alias notes, or any PII. You get:
 
-- The customer's display name (best-effort, cached from the CRM).
-- The customer's account number (stable, suitable for your order log).
-- The list of bound vouchers, each with a fresh handle.
+- `account.status` / `account.country` / `account.account_type`
+  — enough to refuse the redemption (forgotten / cross-country) but
+  no personally identifying data.
+- A `corporate` envelope when the card belongs to a Firma / Verein,
+  with the firm's active condition rules for the basket-level promo
+  engine.
+- The list of bound vouchers, each with a fresh `handle`.
+
+Display data (name, email, address) lives in the CRM. If your POS
+needs to render it, query the CRM with the card's external id — not
+this service.
 
 The card-management UI is part of the admin cockpit, not the
 integration plane.

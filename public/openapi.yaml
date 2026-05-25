@@ -1,27 +1,37 @@
 openapi: 3.1.0
 info:
   title: SUMWARE Voucher Service — Public API
-  version: 0.7.0
-  summary: Voucher / gift-card redemption for POS and eCom integrations.
+  version: 0.8.0
+  summary: Voucher / gift-card redemption for POS, eCom, and CRM integrations.
   description: |
-    The public redemption plane for the SUMWARE voucher service. POS terminals
-    and eCom storefronts exchange an API key for a short-lived JWT and call
-    the endpoints under `/v1/redemption/*`.
+    The public plane of the SUMWARE voucher service. POS terminals,
+    eCom storefronts, and CRM/loyalty connectors exchange an API key
+    for a short-lived JWT and call the endpoints under
+    `/v1/redemption/*`.
 
-    The contract is intentionally small: **check · load · redeem · refund**.
+    The core contract is intentionally small:
+    **check · load · redeem · refund**, plus two customer-bound
+    siblings — **customer-vouchers** (loyalty-card lookup) and
+    **refund-to-credit** (alternative refund settlement).
 
     There are two redemption paths the integrator needs to understand:
 
-    - **Plain voucher code** — `code` field — used when the cashier or
-      customer scans an actual voucher; the code is a secret on the order of
-      a credit-card number.
-    - **Ephemeral voucher handle** — `voucher_handle` field — issued by the
-      server when a customer is identified by their loyalty card (Phase 5);
-      opaque, store-bound, ~20-minute TTL. The handle never reveals the
-      voucher's code.
+    - **Plain voucher code** — `code` field — used when the cashier
+      or customer scans an actual voucher; the code is a secret on the
+      order of a credit-card number.
+    - **Ephemeral voucher handle** — `voucher_handle` field — issued
+      by the server when a customer is identified by their loyalty
+      card; opaque, store-bound, ~20-minute TTL. The handle never
+      reveals the underlying code, so the POS can drive
+      check/load/redeem on it without ever seeing the secret.
 
-    See `/docs/redemption/code-vs-handle` on the developer portal for the
+    `check`, `load`, and `redeem` accept either `code` or
+    `voucher_handle` (exactly one). See
+    `/docs/redemption/code-vs-handle` on the developer portal for the
     full comparison.
+
+    Phase 7 adds outbound **webhooks** — see the `webhooks` section
+    below for the delivery contract subscribers must implement.
   contact:
     name: SUMWARE Voucher
     url: https://dev.sumware.at
@@ -37,6 +47,8 @@ tags:
     description: Exchange an API key for a short-lived redemption JWT.
   - name: Redemption
     description: Inspect, sell, redeem, and refund vouchers.
+  - name: Customer-bound
+    description: Loyalty-card lookup and alternative refund settlement.
 
 security:
   - bearerAuth: []
@@ -47,9 +59,11 @@ paths:
       tags: [Authentication]
       summary: Exchange an API key for a redemption JWT
       description: |
-        POS / eCom clients hold a long-lived API key (provisioned in the admin
-        cockpit, shown to the admin once). They exchange it at this endpoint
-        for a short-lived JWT and use that JWT on every redemption call.
+        POS / eCom / CRM clients hold a long-lived API key (provisioned in the
+        admin cockpit, shown to the admin once). They exchange it at this
+        endpoint for a short-lived JWT and use that JWT on every subsequent
+        call. The response's `channel` and (for POS clients) `store_id`
+        determine which endpoints and which voucher scopes the JWT can reach.
       security: []
       requestBody:
         required: true
@@ -68,13 +82,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/TokenResponse"
               examples:
-                default:
+                pos:
                   value:
                     access_token: "eyJhbGciOi..."
                     token_type: Bearer
                     expires_in: 900
                     channel: pos
                     store_id: ST-001
+                    country: AT
+                ecom:
+                  value:
+                    access_token: "eyJhbGciOi..."
+                    token_type: Bearer
+                    expires_in: 900
+                    channel: ecom
+                    country: AT
         "401":
           $ref: "#/components/responses/Unauthorized"
         "429":
@@ -85,11 +107,14 @@ paths:
       tags: [Redemption]
       summary: Inspect a voucher; optionally place a store-scoped check-lock
       description: |
-        Returns the voucher's current state and balance. POS clients may
-        additionally pass `lock_minutes` to **temporarily lock the voucher
-        to this store** — other stores and eCom are then refused redemption
-        on it until the lock expires; the locking store itself is unaffected.
-        eCom always requires the PIN.
+        Returns the voucher's current state and balance. Accepts either
+        `code` (plain voucher) or `voucher_handle` (from a prior
+        customer-vouchers lookup). POS clients may additionally pass
+        `lock_minutes` to **temporarily lock the voucher to this store** —
+        other stores and eCom are then refused redemption on it until the
+        lock expires; the locking store itself is unaffected. eCom always
+        requires the PIN on the code path; on the handle path the
+        store-binding + TTL stand in for it.
       requestBody:
         required: true
         content:
@@ -106,6 +131,9 @@ paths:
               ecom:
                 summary: eCom with PIN
                 value: { code: "A5F3BBFF967CD2F3", pin: "48213" }
+              handle:
+                summary: Customer-bound handle (POS after loyalty-card scan)
+                value: { voucher_handle: "vh_8f3c…64hex…" }
       responses:
         "200":
           description: Voucher info.
@@ -129,8 +157,24 @@ paths:
                     state: sold
                     balance: { amount: 5000, currency: EUR }
                     locked_until: "2026-05-23T14:32:11Z"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/VoucherNotFound" }
+        "404":
+          description: |
+            No voucher matches the supplied `code` or `voucher_handle`.
+            All failure modes on the handle path (unknown, expired,
+            wrong store) collapse to `voucher_handle_invalid` — the
+            endpoint cannot enumerate live handles.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+              examples:
+                code-not-found:
+                  value:
+                    error: { code: voucher_not_found, message: "no voucher matches this code" }
+                handle-invalid:
+                  value:
+                    error: { code: voucher_handle_invalid, message: "no voucher matches this handle" }
         "403": { $ref: "#/components/responses/PinFault" }
         "409": { $ref: "#/components/responses/StateConflict" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -140,16 +184,18 @@ paths:
       tags: [Redemption]
       summary: Sell or recharge value on a voucher
       description: |
-        A first load on a freshly generated voucher creates its balance — the
-        **initial sale**. A later load on an already-sold voucher is a
+        A first load on a freshly generated voucher creates its balance —
+        the **initial sale**. A later load on an already-sold voucher is a
         **recharge** and is permitted only by the voucher's recharge policy
-        (`never` / `when_empty` / `below_threshold` / `anytime`). The ledger
-        entry's `origin` records which it was.
+        (`never` / `when_empty` / `below_threshold` / `anytime`). The
+        ledger entry's `origin` records which it was.
 
         For a fixed-denomination voucher you may either omit `amount` (the
         denomination is used) or pass an amount equal to it; otherwise the
-        request is rejected. Flexible-value vouchers and recharges take the
-        requested `amount`.
+        request is rejected. Flexible-value vouchers and recharges take
+        the requested `amount`.
+
+        Accepts either `code` or `voucher_handle` (exactly one).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -174,6 +220,9 @@ paths:
                   code: A5F3BBFF967CD2F3
                   amount: { amount: 2000, currency: EUR }
                   pos_id: POS-03
+              handle-sale:
+                summary: Initial sale via customer-bound handle
+                value: { voucher_handle: "vh_8f3c…", pos_id: "POS-03" }
       responses:
         "200":
           description: Loaded.
@@ -185,6 +234,16 @@ paths:
                 default:
                   value:
                     txn_id: txn_42f9
+                    voucher_ref: 9d2f4a6f12c34c0eaba33d8c7b27cd11
+                    kind: payment
+                    loaded: { amount: 5000, currency: EUR }
+                    balance_after: { amount: 5000, currency: EUR }
+                    voucher_state: sold
+                    masked_code: XXXXXXXXXXXXD2F3
+                handle:
+                  summary: Handle path — masked_code is empty (no plaintext to mask)
+                  value:
+                    txn_id: txn_42fa
                     voucher_ref: 9d2f4a6f12c34c0eaba33d8c7b27cd11
                     kind: payment
                     loaded: { amount: 5000, currency: EUR }
@@ -202,13 +261,19 @@ paths:
       summary: Redeem value, or trigger a promo
       description: |
         For a **value voucher** the response carries `kind=payment` (or
-        `discount`) and the new balance; for a **promo voucher** the response
-        carries `kind=promo` plus the promo descriptor — the POS uses `kind`
-        to decide whether to book a tender line or apply a discount.
+        `discount`) and the new balance; for a **promo voucher** the
+        response carries `kind=promo` plus the promo descriptor — the POS
+        uses `kind` to decide whether to book a tender line or apply a
+        discount.
 
         Replay protection is keyed on the `Idempotency-Key` header per
-        voucher: a second call with the same key returns the original result
-        and does not act again.
+        voucher: a second call with the same key returns the original
+        result and does not act again.
+
+        Accepts either `code` or `voucher_handle` (exactly one). On the
+        handle path the customer has already been identified by their
+        loyalty card; the store-binding + TTL of the handle stand in for
+        the secret-equivalent protection a plain code requires.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -233,6 +298,12 @@ paths:
               promo:
                 summary: Trigger a promo voucher (no amount)
                 value: { code: A5F3BBFF967CD2F3, pos_id: POS-03 }
+              handle:
+                summary: Redeem €20 via customer-bound handle
+                value:
+                  voucher_handle: "vh_8f3c…"
+                  amount: { amount: 2000, currency: EUR }
+                  pos_id: POS-03
       responses:
         "200":
           description: Redemption recorded.
@@ -250,6 +321,7 @@ paths:
                     redeemed: { amount: 3000, currency: EUR }
                     balance_after: { amount: 2000, currency: EUR }
                     voucher_state: partially_redeemed
+                    masked_code: XXXXXXXXXXXXD2F3
                 promo:
                   summary: Promo voucher
                   value:
@@ -271,11 +343,13 @@ paths:
       tags: [Redemption]
       summary: Reverse a redemption onto the original voucher
       description: |
-        Re-credits the refund amount onto the voucher the value was redeemed
-        from, referencing the original redemption via `original_txn_id`.
-        Several refunds may reverse one redemption; the total cannot exceed
-        the redemption's unrefunded remainder. Omit `amount` to refund the
-        whole remainder.
+        Re-credits the refund amount onto the voucher the value was
+        redeemed from, referencing the original redemption via
+        `original_txn_id`. Several refunds may reverse one redemption;
+        the total cannot exceed the redemption's unrefunded remainder.
+        Omit `amount` to refund the whole remainder. The voucher is
+        identified by `original_txn_id`, so no `code` or `voucher_handle`
+        is required here.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -313,10 +387,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404":
           description: |
-            The `original_txn_id` is unknown or not a refundable redemption
-            (loads, refunds, and promo triggers are not refundable). The
-            body is deliberately minimal so the endpoint cannot enumerate
-            real txn ids.
+            The `original_txn_id` is unknown or not a refundable
+            redemption (loads, refunds, and promo triggers are not
+            refundable). The body is deliberately minimal so the endpoint
+            cannot enumerate real txn ids.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -338,6 +412,234 @@ paths:
                       message: "the refund exceeds the redemption's unrefunded remainder (1500)"
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /v1/redemption/customer-vouchers:
+    post:
+      tags: [Customer-bound]
+      summary: Look up a customer's bound vouchers by loyalty-card number
+      description: |
+        Resolves a scanned loyalty card to the customer's bound vouchers
+        and mints one **ephemeral voucher handle** per voucher. The
+        handle is shown exactly once, store-bound to the calling client,
+        and expires after `handles_expire_at`. Use it as `voucher_handle`
+        on subsequent check / load / redeem calls.
+
+        Privacy: a forgotten account, an unknown card, and an inactive
+        card all return the same 404 voucher_not_found shape — the
+        endpoint cannot be used to enumerate or to detect a GDPR-forget.
+
+        Cross-country: when both the calling client and the customer
+        carry a country, they must match; otherwise the lookup is
+        refused with `country_not_allowed`.
+
+        When the card resolves to a corporate (Firma / Verein) account
+        the response carries a `corporate` envelope with the firm's
+        active condition rules — the till's basket-level promo engine
+        consumes these without a separate round-trip.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomerVouchersRequest"
+            examples:
+              pos:
+                value:
+                  card_number: "LC-92F1-44A3"
+                  pos_id: "POS-03"
+      responses:
+        "200":
+          description: Bound vouchers (possibly empty).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerVouchersResponse"
+              examples:
+                value:
+                  value:
+                    account:
+                      status: active
+                      country: AT
+                      account_type: private
+                    vouchers:
+                      - voucher_ref: 9d2f4a6f12c34c0eaba33d8c7b27cd11
+                        kind: payment
+                        state: sold
+                        balance: { amount: 5000, currency: EUR }
+                        handle: "vh_8f3c…64hex…"
+                    handles_expire_at: "2026-05-25T14:52:11Z"
+                corporate:
+                  summary: Loyalty card belongs to a Firma account
+                  value:
+                    account: { status: active, country: AT, account_type: corporate }
+                    corporate:
+                      id: "1a7cc88e91a04f5b9d6c8e72fa2b1c44"
+                      kind: firma
+                      name: "Hervis AT"
+                      conditions:
+                        - kind: basket_percent_off
+                          params: { percent: 5 }
+                    vouchers: []
+                    handles_expire_at: "2026-05-25T14:52:11Z"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: |
+            No bound vouchers — either the card is unknown, the
+            account is forgotten, or the card is inactive. All three
+            collapse to the same shape to keep the endpoint from
+            being usable as an oracle.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+              examples:
+                default:
+                  value:
+                    error: { code: voucher_not_found, message: "no voucher matches that card" }
+        "409":
+          description: |
+            The calling client's country does not match the customer's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+              examples:
+                default:
+                  value:
+                    error:
+                      code: country_not_allowed
+                      message: "this customer cannot redeem in the calling client's country"
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/redemption/refund-to-credit:
+    post:
+      tags: [Customer-bound]
+      summary: Refund a redemption onto a fresh bound voucher (customer credit)
+      description: |
+        Alternative refund settlement: instead of crediting the original
+        voucher, the refund lands on a freshly issued bound voucher
+        drawn from the `is_refund_credit` pool and assigned to the
+        identified customer. The original voucher's ledger is properly
+        reversed for audit + double-spend protection; the customer
+        receives a new voucher_ref + balance to show on the receipt.
+
+        Requires the customer to be identified by `customer_account_id`
+        — typically obtained from the prior customer-vouchers lookup.
+        Idempotent on `Idempotency-Key`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefundToCreditRequest"
+            examples:
+              partial:
+                value:
+                  original_txn_id: txn_7f31
+                  amount: { amount: 1500, currency: EUR }
+                  customer_account_id: 9b2c1d4e5f607182a3b4c5d6e7f80910
+                  pos_id: POS-03
+                  reason: "exchange"
+              full:
+                summary: Omit amount to refund the unrefunded remainder
+                value:
+                  original_txn_id: txn_7f31
+                  customer_account_id: 9b2c1d4e5f607182a3b4c5d6e7f80910
+                  reason: "exchange"
+      responses:
+        "200":
+          description: Refund settled onto a fresh bound voucher.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundToCreditResponse"
+              examples:
+                default:
+                  value:
+                    txn_id: txn_b021
+                    new_voucher_ref: 11220033445566778899aabbccddeeff
+                    original_voucher_ref: 9d2f4a6f12c34c0eaba33d8c7b27cd11
+                    refunded: { amount: 1500, currency: EUR }
+                    balance_after: { amount: 1500, currency: EUR }
+                    new_voucher_state: sold
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: |
+            The `original_txn_id` or `customer_account_id` is unknown.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "409":
+          description: |
+            The refund would exceed the redemption's unrefunded
+            remainder, or no refund-credit voucher is available in the
+            pool, or the customer is forgotten / inactive.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+webhooks:
+  voucher.loaded:
+    post:
+      tags: [Redemption]
+      summary: A voucher was sold or recharged
+      description: |
+        Delivered after every successful `load`. Subscribers must
+        verify the signature (see `WebhookEnvelope`) and return any
+        2xx within a few seconds; non-2xx triggers retry with
+        exponential backoff (1m / 5m / 15m / 1h / 4h, dead-letter
+        after 6 attempts).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEnvelope"
+            examples:
+              default:
+                value:
+                  delivery_id: 5b8e9f3e-9c2c-4d3a-8a1d-7a6b5c4d3e2f
+                  event_type: voucher.loaded
+                  occurred_at: "2026-05-25T14:32:11Z"
+                  audit_event_id: 184213
+                  data:
+                    voucher_ref: 9d2f4a6f12c34c0eaba33d8c7b27cd11
+                    txn_id: txn_42f9
+                    amount: { amount: 5000, currency: EUR }
+                    balance_after: { amount: 5000, currency: EUR }
+                    channel: pos
+                    store_id: ST-001
+      responses:
+        "2XX": { description: Subscriber accepted the event. }
+        "default":
+          description: Non-2xx triggers retry per backoff schedule.
+
+  voucher.redeemed:
+    post:
+      tags: [Redemption]
+      summary: A voucher was redeemed (value or promo)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookEnvelope" }
+      responses:
+        "2XX": { description: OK. }
+
+  voucher.refunded:
+    post:
+      tags: [Redemption]
+      summary: A refund was recorded on a voucher
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookEnvelope" }
+      responses:
+        "2XX": { description: OK. }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -345,9 +647,10 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        The redemption JWT obtained from `POST /v1/auth/token`. Short-lived
-        (15 minutes by default), bound to the client's channel and store.
-        Send as `Authorization: Bearer <token>` on every redemption call.
+        The redemption JWT obtained from `POST /v1/auth/token`.
+        Short-lived (15 minutes by default), bound to the client's
+        channel and store. Send as `Authorization: Bearer <token>` on
+        every call.
 
   parameters:
     IdempotencyKey:
@@ -355,8 +658,8 @@ components:
       in: header
       required: true
       description: |
-        A client-chosen UUID. Replaying the same key on the same voucher
-        returns the original result and does not act twice.
+        A client-chosen UUID. Replaying the same key on the same
+        voucher returns the original result and does not act twice.
       schema:
         type: string
         minLength: 8
@@ -416,29 +719,38 @@ components:
         access_token: { type: string }
         token_type: { type: string, enum: [Bearer] }
         expires_in: { type: integer, description: Seconds until expiry. }
-        channel: { type: string, enum: [pos, ecom] }
+        channel: { type: string, enum: [pos, ecom, crm] }
         store_id: { type: string, description: Present for POS clients. }
+        country: { type: string, description: ISO 3166-1 alpha-2; present when the client is country-bound. }
 
     CheckRequest:
       type: object
-      required: [code]
+      description: |
+        Exactly one of `code` / `voucher_handle` must be supplied.
+        Mixing both yields `invalid_request`.
       properties:
         code:
           type: string
           description: |
-            The plain voucher code as scanned. Treat as a secret — see the
-            Code-vs-handle page on the developer portal.
+            The plain voucher code as scanned. Treat as a secret — see
+            the Code-vs-handle page on the developer portal.
+        voucher_handle:
+          type: string
+          description: |
+            An ephemeral handle returned by `customer-vouchers`. Opaque,
+            store-bound, ~20-minute TTL. Mutually exclusive with `code`.
         pin:
           type: string
-          description: Required when the JWT's channel is `ecom`.
+          description: Required when the JWT's channel is `ecom` and the code path is used.
         lock_minutes:
           type: integer
           minimum: 1
           maximum: 60
           description: |
-            POS only. Place a store-scoped check-lock for the given minutes.
-            Other stores and eCom are refused redemption on the voucher until
-            the lock expires; this store is unaffected.
+            POS only. Place a store-scoped check-lock for the given
+            minutes. Other stores and eCom are refused redemption on
+            the voucher until the lock expires; this store is
+            unaffected.
 
     CheckResponse:
       type: object
@@ -449,9 +761,9 @@ components:
           type: string
           enum: [payment, discount, promo]
           description: |
-            `payment`/`discount` for value vouchers (the POS books a tender
-            line vs. a discount accordingly); `promo` for a promotional
-            voucher (POS applies the campaign).
+            `payment`/`discount` for value vouchers (the POS books a
+            tender line vs. a discount accordingly); `promo` for a
+            promotional voucher (POS applies the campaign).
         state:
           type: string
           enum: [generated, active, sold, partially_redeemed, empty, exhausted, expired, blocked, revoked, lost_stolen]
@@ -468,9 +780,13 @@ components:
 
     LoadRequest:
       type: object
-      required: [code]
+      description: |
+        Exactly one of `code` / `voucher_handle` must be supplied.
       properties:
         code: { type: string }
+        voucher_handle:
+          type: string
+          description: Ephemeral customer-bound handle; mutually exclusive with `code`.
         amount:
           $ref: "#/components/schemas/Money"
           description: |
@@ -497,16 +813,23 @@ components:
           description: |
             Canonical voucher code with all but the last 4 characters
             replaced by `X` — suitable to print on a receipt next to
-            `txn_id`. Lets a customer or auditor identify the transaction
-            without exposing the redemption secret.
+            `txn_id`. **Empty on the handle path** (no plaintext code
+            is materialised). Print the `voucher_ref` instead in that
+            case.
           example: XXXXXXXXXXXXD2F3
 
     RedeemRequest:
       type: object
-      required: [code]
+      description: |
+        Exactly one of `code` / `voucher_handle` must be supplied.
       properties:
         code: { type: string }
-        pin: { type: string, description: "Required when the JWT's channel is `ecom`." }
+        voucher_handle:
+          type: string
+          description: Ephemeral customer-bound handle; mutually exclusive with `code`.
+        pin:
+          type: string
+          description: "Required when the JWT's channel is `ecom` and the code path is used."
         amount:
           $ref: "#/components/schemas/Money"
           description: Required for value vouchers; omitted for promo triggers.
@@ -537,9 +860,7 @@ components:
           type: string
           description: |
             Canonical voucher code with all but the last 4 characters
-            replaced by `X` — print this next to `txn_id` on the receipt
-            so the customer can identify the transaction without the
-            secret being exposed.
+            replaced by `X`. Empty on the handle path.
           example: XXXXXXXXXXXXD2F3
 
     RedeemPromoResponse:
@@ -557,7 +878,7 @@ components:
         voucher_state: { type: string }
         masked_code:
           type: string
-          description: As on RedeemValueResponse — last 4 characters of the canonical code, rest X-ed.
+          description: As on RedeemValueResponse. Empty on the handle path.
           example: XXXXXXXXXXXXD2F3
 
     RefundRequest:
@@ -583,11 +904,148 @@ components:
         balance_after: { $ref: "#/components/schemas/Money" }
         voucher_state: { type: string }
 
+    CustomerVouchersRequest:
+      type: object
+      required: [card_number]
+      properties:
+        card_number:
+          type: string
+          description: |
+            The scanned loyalty-card number. Server canonicalises and
+            HMACs internally — variants of the same card (with or
+            without grouping dashes) all collide on storage.
+        store_id:
+          type: string
+          description: Falls back to the JWT's store_id when omitted.
+        pos_id:
+          type: string
+
+    CustomerVouchersResponse:
+      type: object
+      required: [account, vouchers, handles_expire_at]
+      properties:
+        account:
+          type: object
+          required: [status]
+          properties:
+            status: { type: string, enum: [active, inactive] }
+            country: { type: string, description: ISO 3166-1 alpha-2. }
+            account_type: { type: string, enum: [private, employee, corporate] }
+        corporate:
+          type: object
+          description: Present when account_type=corporate.
+          required: [id, kind, name, conditions]
+          properties:
+            id: { type: string }
+            kind: { type: string, enum: [firma, verein] }
+            name: { type: string }
+            conditions:
+              type: array
+              items:
+                type: object
+                required: [kind, params]
+                properties:
+                  kind: { type: string, description: "e.g. basket_percent_off" }
+                  params: { type: object, additionalProperties: true }
+        vouchers:
+          type: array
+          items:
+            type: object
+            required: [voucher_ref, kind, state, handle]
+            properties:
+              voucher_ref: { type: string }
+              kind: { type: string, enum: [payment, discount, promo] }
+              state: { type: string }
+              balance: { $ref: "#/components/schemas/Money", description: "Present for value vouchers." }
+              valid_from: { type: string, format: date-time }
+              valid_to: { type: string, format: date-time }
+              handle:
+                type: string
+                description: |
+                  The ephemeral handle (~32-char `vh_<hex>`) to pass as
+                  `voucher_handle` on subsequent check / load / redeem.
+                  Shown once; not stored plaintext.
+        handles_expire_at:
+          type: string
+          format: date-time
+          description: When the handles in this response cease to be redeemable.
+
+    RefundToCreditRequest:
+      type: object
+      required: [original_txn_id, customer_account_id]
+      properties:
+        original_txn_id: { type: string }
+        amount:
+          $ref: "#/components/schemas/Money"
+          description: Omit to refund the unrefunded remainder.
+        customer_account_id:
+          type: string
+          description: |
+            The hex customer-account id obtained from the customer-vouchers
+            response or a CRM-supplied lookup.
+        pos_id: { type: string }
+        reason: { type: string }
+
+    RefundToCreditResponse:
+      type: object
+      required: [txn_id, new_voucher_ref, original_voucher_ref, refunded, balance_after, new_voucher_state]
+      properties:
+        txn_id: { type: string }
+        new_voucher_ref:
+          type: string
+          description: The fresh bound voucher that received the refund credit.
+        original_voucher_ref:
+          type: string
+          description: The voucher the original redemption was drawn from.
+        refunded: { $ref: "#/components/schemas/Money" }
+        balance_after: { $ref: "#/components/schemas/Money" }
+        new_voucher_state: { type: string }
+
+    WebhookEnvelope:
+      type: object
+      description: |
+        The body of every webhook POST. The signature header
+        `X-Webhook-Signature: sha256=<hex>` is the HMAC-SHA256 of the
+        raw body bytes with the subscription's secret as the key —
+        compute it on receipt and compare in constant time.
+
+        The `delivery_id` is stable across retries — subscribers MUST
+        dedupe on it. `audit_event_id` is the source-of-truth id in
+        the voucher service's hash-chained audit log; useful for
+        out-of-band reconciliation.
+      required: [delivery_id, event_type, occurred_at, audit_event_id, data]
+      properties:
+        delivery_id:
+          type: string
+          format: uuid
+          description: Stable identifier for this delivery; survives retries.
+        event_type:
+          type: string
+          description: |
+            One of `voucher.load`, `voucher.redeem`, `voucher.refund`,
+            `voucher.adjust`, `voucher.revive`, `voucher.check`,
+            `customer.assign_voucher`, plus future `voucher.*` event
+            types.
+          example: voucher.redeem
+        occurred_at:
+          type: string
+          format: date-time
+        audit_event_id:
+          type: integer
+          format: int64
+        data:
+          type: object
+          additionalProperties: true
+          description: |
+            Event-specific payload. Shape varies by `event_type` — see
+            the developer portal for per-event schemas.
+
   responses:
     BadRequest:
       description: |
-        The request body or headers are not well-formed (missing `code`,
-        missing `Idempotency-Key`, malformed money object, …).
+        The request body or headers are not well-formed (missing `code`
+        / `voucher_handle`, both supplied, missing `Idempotency-Key`,
+        malformed money object, …).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -597,6 +1055,11 @@ components:
                 error:
                   code: invalid_request
                   message: "Idempotency-Key header is required"
+            both-inputs:
+              value:
+                error:
+                  code: invalid_request
+                  message: "provide either code or voucher_handle, not both"
 
     Unauthorized:
       description: |
@@ -611,20 +1074,24 @@ components:
 
     VoucherNotFound:
       description: |
-        No voucher matches the supplied code or the token is no longer
-        active. The body is deliberately minimal so the endpoint cannot be
-        used to enumerate live codes.
+        No voucher matches the supplied code or handle. The body is
+        deliberately minimal so the endpoint cannot be used to
+        enumerate live codes / handles.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
           examples:
-            default:
+            code:
               value:
                 error: { code: voucher_not_found, message: "no voucher matches this code" }
+            handle:
+              value:
+                error: { code: voucher_handle_invalid, message: "no voucher matches this handle" }
 
     InsufficientBalance:
       description: |
-        The voucher's balance is less than the requested redemption amount.
+        The voucher's balance is less than the requested redemption
+        amount.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -637,8 +1104,8 @@ components:
 
     PinFault:
       description: |
-        The eCom call needs a PIN, gave a wrong PIN, or the voucher's PIN
-        is locked (5 wrong attempts → 15-minute lockout).
+        The eCom call needs a PIN, gave a wrong PIN, or the voucher's
+        PIN is locked (5 wrong attempts → 15-minute lockout).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -658,9 +1125,10 @@ components:
         The voucher's state prevents the requested action. Codes:
         `voucher_not_active`, `voucher_expired`, `voucher_revoked`,
         `voucher_blocked`, `voucher_locked`, `voucher_invalid`,
-        `channel_not_allowed`, `recharge_not_allowed`, `value_cap_reached`,
-        `promo_already_used`, `promo_cap_reached`, `refund_exceeds_original`,
-        `currency_mismatch`, `idempotency_conflict`.
+        `channel_not_allowed`, `recharge_not_allowed`,
+        `value_cap_reached`, `promo_already_used`, `promo_cap_reached`,
+        `refund_exceeds_original`, `currency_mismatch`,
+        `idempotency_conflict`, `country_not_allowed`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }

@@ -21,14 +21,33 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/getting-started/overview' },
+      {
+        text: 'Integrate',
+        items: [
+          { text: 'Choose your integration', link: '/integrate/' },
+          { text: 'POS (trusted)',           link: '/integrate/pos' },
+          { text: 'eCom (untrusted)',        link: '/integrate/ecom' },
+          { text: 'CRM',                     link: '/integrate/crm' },
+        ],
+      },
       { text: 'Redemption', link: '/redemption/overview' },
-      { text: 'Reference', link: '/reference/openapi' },
+      { text: 'Reference',  link: '/reference/openapi' },
     ],
 
     search: { provider: 'local' },
 
     sidebar: {
       '/': [
+        {
+          text: 'Integrate by audience',
+          collapsed: false,
+          items: [
+            { text: 'Choose your integration', link: '/integrate/' },
+            { text: 'POS (trusted)',           link: '/integrate/pos' },
+            { text: 'eCom (untrusted)',        link: '/integrate/ecom' },
+            { text: 'CRM',                     link: '/integrate/crm' },
+          ],
+        },
         {
           text: 'Getting started',
           collapsed: false,
@@ -85,6 +104,7 @@ export default defineConfig({
           text: 'Security',
           collapsed: false,
           items: [
+            { text: 'Trust model',            link: '/security/trust-model' },
             { text: 'Handling voucher codes', link: '/security/code-handling' },
             { text: 'Handle lifecycle',       link: '/security/handle-lifecycle' },
             { text: 'PIN handling',           link: '/security/pin-handling' },
