@@ -42,7 +42,7 @@ openapi-generator-cli generate \
 
 Generated clients are a starting point; for the small public surface
 the voucher service exposes, a hand-rolled HTTP wrapper is often
-clearer than a generated client. The [examples](https://github.com/sumware/voucher-integration/tree/main/examples)
+clearer than a generated client. The [examples](https://github.com/sumware-pos/voucher-server/tree/main/examples)
 in the integration repo are deliberately hand-written for that reason.
 
 ## What the spec covers

@@ -5,12 +5,16 @@
   "description": "SUMWARE Voucher service — developer & integration documentation. Source for dev.sumware.at.",
   "type": "module",
   "scripts": {
+    "predocs:dev": "node scripts/build-swagger.mjs",
     "docs:dev": "vitepress dev docs",
+    "predocs:build": "node scripts/build-swagger.mjs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
-    "spec:json": "node -e \"const y=require('yaml'),f=require('fs');f.writeFileSync('public/openapi.json',JSON.stringify(y.parse(f.readFileSync('public/openapi.yaml','utf8')),null,2));\""
+    "spec:json": "node -e \"const y=require('yaml'),f=require('fs');f.writeFileSync('public/openapi.json',JSON.stringify(y.parse(f.readFileSync('public/openapi.yaml','utf8')),null,2));\"",
+    "swagger:build": "node scripts/build-swagger.mjs"
   },
   "devDependencies": {
+    "swagger-ui-dist": "^5.17.14",
     "vitepress": "^1.6.3",
     "yaml": "^2.9.0"
   }

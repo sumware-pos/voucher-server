@@ -1,7 +1,7 @@
 # Changelog
 
 Significant changes to the public API and to this documentation. Every
-release is tagged on the [implementation repo](https://github.com/sumware/voucher);
+release is tagged on the [implementation repo](https://github.com/sumware-pos/voucher-server);
 this changelog tracks what integrators see.
 
 ## 0.7.0 — 2026-05-23 — Phase 2 complete

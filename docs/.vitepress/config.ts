@@ -1,6 +1,11 @@
 import { defineConfig } from 'vitepress'
+import { resolve } from 'node:path'
 
 export default defineConfig({
+  base: '/docs/',
+  // public/ lives at the repo root, not under docs/ — point Vite at it
+  // so files like openapi.yaml and the postman collection ship in dist.
+  vite: { publicDir: resolve(__dirname, '../../public') },
   title: 'SUMWARE Voucher',
   description: 'Developer & integration documentation for the SUMWARE voucher service.',
   lang: 'en-GB',
@@ -13,7 +18,6 @@ export default defineConfig({
 
   head: [
     ['meta', { name: 'theme-color', content: '#0c61d3' }],
-    ['meta', { name: 'robots', content: 'noindex' }], // dev.sumware.at is private
   ],
 
   themeConfig: {
@@ -125,11 +129,11 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/sumware/voucher-integration' },
+      { icon: 'github', link: 'https://github.com/sumware-pos/voucher-server' },
     ],
 
     footer: {
-      message: 'Private documentation. Confidential — for SUMWARE integration partners.',
+      message: 'SUMWARE Voucher developer documentation.',
     },
   },
 })
